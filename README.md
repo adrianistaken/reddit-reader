@@ -1,6 +1,6 @@
 # Reddit Match Thread Recap
 
-A private web app and CLI for turning Reddit Dota 2 match threads into compact markdown recaps for a Custom GPT workflow.
+A private web app and CLI for turning Reddit Dota 2 match threads into Markdown recaps or in-app ESL clip research notes.
 
 The web app wraps the existing `reddit_recap.py` behavior so the generated markdown stays close to the local script output.
 
@@ -11,7 +11,7 @@ The web app wraps the existing `reddit_recap.py` behavior so the generated markd
 - Shows title, subreddit, source URL, and sampled comment count
 - Copy markdown to clipboard
 - Download a safe `.md` filename based on the Reddit title
-- No accounts, database, storage, or OpenAI API integration
+- Optional server-side OpenAI review, no database required
 
 ## Environment
 
@@ -156,3 +156,23 @@ cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
 FastAPI serves both `/api/recap` and the built frontend from `frontend/dist`.
+
+## Find clip leads
+
+Set OPENAI_API_KEY only on the FastAPI backend, then restart it. Never use a VITE_ key.
+Optional OPENAI_MODEL defaults to gpt-4.1-mini. Configure API billing separately.
+The original Markdown button works without a key.
+
+POST /api/review uses the same Basic Auth and URL body as /api/recap.
+Each click sends one paid Responses request with store=false. The title and comment
+text can contain personal information even though author names become numbers.
+The backend expands up to 16 more-comment placeholders and includes replies.
+It samples evenly in chronological order up to 1,500 eligible comments,
+shortens bodies to 1,000 bytes and halves the sample until rows fit 240 KB.
+This is a byte budget, not a guaranteed token limit. UTC is reaction time only.
+The model can cite comment IDs. Only matching IDs become clickable.
+One review runs per worker at a time. Allow time for both APIs in proxy settings.
+
+app/reviewer.md under backend is a snapshot of Dota Reddit Reviewer 1.1.0.
+Refresh manually when editorial guidance changes. review.py adapts the format for this UI.
+Run python -m unittest test_review from backend for mocked route tests.

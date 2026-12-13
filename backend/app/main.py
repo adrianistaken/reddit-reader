@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .review import review_thread
 from .auth import require_basic_auth
 from .recap_service import RecapError, build_recap
 
@@ -63,6 +64,11 @@ def recap(payload: RecapRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/review")
+def review(payload: RecapRequest):
+    return review_thread(payload.url.strip())
+
+
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 
 if FRONTEND_DIST.exists():
@@ -74,3 +80,4 @@ if FRONTEND_DIST.exists():
         if path and target.is_file():
             return FileResponse(target)
         return FileResponse(FRONTEND_DIST / "index.html")
+
