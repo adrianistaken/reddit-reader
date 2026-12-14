@@ -21,11 +21,13 @@ logger = logging.getLogger(__name__)
 def run(job_id, url):
     def update(**fields):
         with lock:
-            jobs[job_id].update(copy.deepcopy(fields))
+            jobs[job_id].update(copy.deepcopy(fields), updated=time.time())
     try:
         update(status='running', stage='Loading Reddit thread')
         result = review_thread(url, update)
-        update(status='completed', stage='Finished', result=result)
+        update(status='completed', phase='finished', stage='Finished', analyzed=result['count'],
+               completed_windows=result['windows'] if not result['incomplete'] else jobs[job_id].get('completed_windows', 0),
+               finished=time.time(), result=result)
     except HTTPException as exc:
         update(status='failed', error=exc.detail)
     except (Exception, SystemExit):

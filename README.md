@@ -182,7 +182,7 @@ npm run dev
 Open http://localhost:5173 and use your existing `.env` app username/password
 when prompted. Paste the thread and click **Find clip leads**. The response
 starts a background job; the page polls authenticated status requests and shows
-collection/analysis progress. Markdown notes include headings, quoted evidence,
+collection/analysis progress, elapsed time, completed-window progress, and a live character count. OpenAI text is streamed into the job and appears in the notes during each window (the page checks for updates every 1.5 seconds). There is no invented percentage for a model response: the bar measures finished windows. Before text starts, the page explains that OpenAI is processing and shows time since the last activity. Markdown notes include headings, quoted evidence,
 UTC reaction anchors, uncertainty, and linked comment IDs. Copy research exports
 Markdown with source links. Existing results remain visible during subsequent
 requests. Reloading the tab resumes polling using a session-storage job ID.
@@ -209,7 +209,7 @@ Research is ranked within windows, not globally synthesized: this preserves obsc
 leads and avoids another paid reduction that could omit them. The same event can
 appear across window boundaries. If generation is truncated, counts mean comments
 sent, not proof every comment was fully considered. Truncation is clearly flagged.
-Already-completed windows remain available if a later request fails. Actual input
+Already-completed windows and any text streamed from an interrupted window remain available if a later request fails. A broken stream is never automatically restarted, avoiding duplicate charges. Usage and cost totals include only requests for which OpenAI returned final usage. Actual input
 and output usage is summed. Displayed cost is a conservative standard-rate estimate
 (no cache discounts) for the two documented models; unknown models show tokens only.
 Timeouts are not automatically retried, since they may have incurred charges;
@@ -272,7 +272,7 @@ npm run build
 Tests cover URL host validation, authentication, duplicate job suppression,
 comment deduplication/filtering, retained long/low-score replies, complete
 chronological chunk coverage, parent context, Responses request settings, usage,
-partial failure and the Markdown route. No tests make paid API calls.
+partial failure, SSE parsing, live text callbacks, stream interruptions without duplicate retries, incomplete response usage, and the Markdown route. No tests make paid API calls.
 
 Real Reddit test: the supplied DreamLeague December 13 thread returned 911 unique
 readable comments against 915 reported, with a coverage gap flagged. Counts may

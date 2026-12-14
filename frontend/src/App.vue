@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
 
@@ -8,6 +8,18 @@ const loading = ref(false)
 const reviewing = ref(false)
 const review = ref(null)
 const progress = ref('')
+const activeJob = ref(null)
+const clock = ref(Date.now())
+const startedAt = ref(Date.now())
+const clockTimer = window.setInterval(() => { clock.value = Date.now() }, 1000)
+onUnmounted(() => window.clearInterval(clockTimer))
+const elapsed = computed(() => {
+  const seconds = Math.max(0, Math.floor((clock.value - startedAt.value) / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+})
+const lastActivity = computed(() => activeJob.value?.updated
+  ? Math.max(0, Math.floor(clock.value / 1000 - activeJob.value.updated)) : null)
+
 const md = new MarkdownIt({ html: false, linkify: false })
 md.renderer.rules.image = () => ''
 const renderedNotes = computed(() => {
@@ -35,7 +47,9 @@ async function pollJob(id) {
       if (response.status === 404) sessionStorage.removeItem('reviewJob')
       throw new Error(job.detail || 'Could not check review progress.')
     }
-    progress.value = job.stage + (job.eligible ? ` · ${job.analyzed || 0}/${job.eligible} comments analyzed` : '')
+    activeJob.value = job
+    startedAt.value = job.created * 1000
+    progress.value = job.stage
     if (job.partial_result) review.value = job.partial_result
     if (job.status === 'completed') {
       review.value = job.result
@@ -75,6 +89,9 @@ async function generate(ai) {
   error.value = ''
   copied.value = false
   loading.value = true
+  activeJob.value = null
+  startedAt.value = Date.now()
+  clock.value = Date.now()
   progress.value = ai ? 'Starting research…' : 'Generating Markdown…'
 
   try {
@@ -162,17 +179,34 @@ function downloadMarkdown() {
         </div>
         <div class="review-action">
           <button type="button" :disabled="!canGenerate" @click="generate(true)">
-            {{ loading && reviewing ? 'Reading thread…' : 'Find clip leads' }}
+            {{ loading && reviewing ? 'Researching…' : 'Find clip leads' }}
           </button>
           <small>Uses the paid OpenAI API. Sends the title and comments with numbered authors.</small>
         </div>
-        <p v-if="loading" role="status" class="progress">{{ progress }}</p>
+        <div v-if="loading && reviewing" class="progress" aria-label="Research progress">
+          <div class="progress-heading">
+            <strong role="status"><span class="activity-dot" aria-hidden="true"></span>{{ progress }}</strong>
+            <span class="elapsed">{{ elapsed }} elapsed</span>
+          </div>
+          <template v-if="activeJob?.windows">
+            <progress :value="activeJob.completed_windows || 0" :max="activeJob.windows" aria-label="Completed analysis windows"></progress>
+            <div class="progress-detail">
+              <span>{{ activeJob.completed_windows || 0 }} of {{ activeJob.windows }} windows complete · {{ activeJob.analyzed || 0 }}/{{ activeJob.eligible }} comments</span>
+              <span v-if="activeJob.generated_chars">{{ activeJob.generated_chars.toLocaleString() }} characters written in this window</span>
+            </div>
+            <p v-if="activeJob.phase === 'analyzing'" class="progress-hint">OpenAI is processing this window. Notes will appear below as they’re written.</p>
+            <p v-else-if="activeJob.phase === 'writing'" class="progress-hint">Receiving live notes from OpenAI. You can start reading below.</p>
+            <small v-if="lastActivity !== null && lastActivity >= 15">Waiting for the next update · last activity {{ lastActivity }}s ago. Some windows take longer before text starts.</small>
+          </template>
+          <p v-else class="progress-hint">Retrieving the discussion and replies. Large threads can take a little longer.</p>
+        </div>
+        <p v-else-if="loading" role="status" class="progress">{{ progress }}</p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </form>
 
-      <section v-if="review" class="result" aria-live="polite">
+      <section v-if="review" class="result" aria-label="Research notes" :aria-busy="loading && reviewing">
         <div class="result-header">
-          <p class="eyebrow">Clip research · {{ review.count }} / {{ review.eligible }} eligible comments sent for analysis</p>
+          <p class="eyebrow">Clip research · {{ review.count }} / {{ review.eligible }} comments in finished windows</p>
           <button type="button" class="secondary" @click="copyReview">{{ copied ? 'Copied' : 'Copy research' }}</button>
         </div>
         <p>{{ review.retrieved }} retrieved · {{ review.excluded }} excluded (bots/deleted/empty) · {{ review.total }} reported by Reddit</p>
@@ -181,7 +215,7 @@ function downloadMarkdown() {
         <p v-if="review.partial">Coverage gap: Reddit reported more comments than could be retrieved, or left unexpanded replies. Counts can include removed comments.</p>
         <p v-if="review.clipped">Long comments were shortened.</p>
         <p v-if="review.incomplete && !loading" role="alert">The review ended early. Notes may be incomplete.</p>
-        <p v-else-if="review.incomplete">Research is still running. Completed windows appear below.</p>
+        <p v-else-if="review.incomplete">Live draft · notes update as OpenAI writes. Coverage counts reflect completed windows.</p>
         <div class="notes" v-html="renderedNotes"></div>
       </section>
 
@@ -236,4 +270,14 @@ function downloadMarkdown() {
 .notes :deep(li) { margin: .5rem 0; }
 .notes :deep(blockquote) { border-left: 3px solid #135f63; margin-left: 0; padding-left: 1rem; }
 .progress { padding: 1rem; background: #e5eee7; border-radius: 6px; }
+.progress-heading, .progress-detail { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .6rem; }
+.progress-heading strong { display: flex; align-items: center; gap: .6rem; }
+.elapsed { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.progress progress { display: block; width: 100%; height: 10px; margin: 1rem 0 .65rem; accent-color: #135f63; }
+.progress-detail, .progress-hint, .progress small { font-size: 14px; color: #4d5752; }
+.progress-hint { margin: .8rem 0 0; }
+.progress small { display: block; margin-top: .6rem; }
+.activity-dot { width: 9px; height: 9px; border-radius: 50%; background: #135f63; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .activity-dot { animation: none; } }
 </style>
