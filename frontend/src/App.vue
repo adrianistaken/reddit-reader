@@ -1,14 +1,63 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted } from 'vue'
+import MarkdownIt from 'markdown-it'
+import DOMPurify from 'dompurify'
 
 const redditUrl = ref('')
 const loading = ref(false)
 const reviewing = ref(false)
 const review = ref(null)
-const parts = computed(() => (review.value?.notes || '').split(/(\[[a-z0-9]+\])/g))
-function source(token) {
-  return review.value?.links?.[token.slice(1, -1)]
+const progress = ref('')
+const md = new MarkdownIt({ html: false, linkify: false })
+md.renderer.rules.image = () => ''
+const renderedNotes = computed(() => {
+  const notes = (review.value?.notes || '').replace(/\[([a-z0-9]+)\](?!\()/g, (token, id) => {
+    const link = review.value?.links?.[id]
+    return link ? `[${id}](${link})` : token
+  })
+  return DOMPurify.sanitize(md.render(notes))
+})
+async function copyReview() {
+  try {
+    const notes = review.value.notes.replace(/\[([a-z0-9]+)\](?!\()/g, (token, id) =>
+      review.value.links?.[id] ? `[${id}](${review.value.links[id]})` : token)
+    await navigator.clipboard.writeText(notes)
+    copied.value = true
+    setTimeout(() => { copied.value = false }, 1600)
+  } catch { error.value = 'Clipboard unavailable. Select and copy the notes manually.' }
 }
+async function pollJob(id) {
+  sessionStorage.setItem('reviewJob', id)
+  for (;;) {
+    const response = await fetch(`${API_URL}/api/review/${id}`, { credentials: 'include' })
+    const job = await response.json()
+    if (!response.ok) {
+      if (response.status === 404) sessionStorage.removeItem('reviewJob')
+      throw new Error(job.detail || 'Could not check review progress.')
+    }
+    progress.value = job.stage + (job.eligible ? ` · ${job.analyzed || 0}/${job.eligible} comments analyzed` : '')
+    if (job.partial_result) review.value = job.partial_result
+    if (job.status === 'completed') {
+      review.value = job.result
+      sessionStorage.removeItem('reviewJob')
+      return
+    }
+    if (job.status === 'failed') {
+      sessionStorage.removeItem('reviewJob')
+      throw new Error(job.error)
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500))
+  }
+}
+onMounted(async () => {
+  const id = sessionStorage.getItem('reviewJob')
+  if (!id) return
+  loading.value = true
+  reviewing.value = true
+  try { await pollJob(id) }
+  catch (err) { error.value = err.message }
+  finally { loading.value = false }
+})
 const error = ref('')
 const result = ref(null)
 const copied = ref(false)
@@ -23,11 +72,10 @@ async function generateMarkdown() {
 async function generate(ai) {
   if (!canGenerate.value) return
   reviewing.value = ai
-  review.value = null
   error.value = ''
   copied.value = false
-  result.value = null
   loading.value = true
+  progress.value = ai ? 'Starting research…' : 'Generating Markdown…'
 
   try {
     const response = await fetch(`${API_URL}/api/${ai ? 'review' : 'recap'}`, {
@@ -40,7 +88,7 @@ async function generate(ai) {
     if (!response.ok) {
       throw new Error(data.detail || 'Could not complete request.')
     }
-    if (ai) review.value = data
+    if (ai) await pollJob(data.id)
     else result.value = data
   } catch (err) {
     error.value = err.message || 'Could not complete request.'
@@ -51,7 +99,12 @@ async function generate(ai) {
 
 async function copyMarkdown() {
   if (!result.value?.markdown) return
-  await navigator.clipboard.writeText(result.value.markdown)
+  try {
+    await navigator.clipboard.writeText(result.value.markdown)
+  } catch {
+    error.value = 'Clipboard unavailable. Select and copy the Markdown manually.'
+    return
+  }
   copied.value = true
   window.setTimeout(() => {
     copied.value = false
@@ -113,16 +166,23 @@ function downloadMarkdown() {
           </button>
           <small>Uses the paid OpenAI API. Sends the title and comments with numbered authors.</small>
         </div>
+        <p v-if="loading" role="status" class="progress">{{ progress }}</p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </form>
 
       <section v-if="review" class="result" aria-live="polite">
-        <p class="eyebrow">Clip research · {{ review.count }} of {{ review.total }} comments</p>
+        <div class="result-header">
+          <p class="eyebrow">Clip research · {{ review.count }} / {{ review.eligible }} eligible comments sent for analysis</p>
+          <button type="button" class="secondary" @click="copyReview">{{ copied ? 'Copied' : 'Copy research' }}</button>
+        </div>
+        <p>{{ review.retrieved }} retrieved · {{ review.excluded }} excluded (bots/deleted/empty) · {{ review.total }} reported by Reddit</p>
+        <p v-if="review.usage">{{ review.model }} · {{ review.usage.input_tokens.toLocaleString() }} input / {{ review.usage.output_tokens.toLocaleString() }} output tokens<span v-if="review.estimated_cost_usd != null"> · estimated ${{ review.estimated_cost_usd.toFixed(3) }}</span></p>
         <h2>{{ review.title }}</h2>
-        <p v-if="review.partial">Sampled thread. Some comments were skipped.</p>
+        <p v-if="review.partial">Coverage gap: Reddit reported more comments than could be retrieved, or left unexpanded replies. Counts can include removed comments.</p>
         <p v-if="review.clipped">Long comments were shortened.</p>
-        <p v-if="review.incomplete" role="alert">The review ended early. Notes may be incomplete.</p>
-        <p class="notes"><template v-for="(part, i) in parts" :key="i"><a v-if="i % 2 && source(part)" :href="source(part)" target="_blank" rel="noreferrer">{{ part }}</a><template v-else>{{ part }}</template></template></p>
+        <p v-if="review.incomplete && !loading" role="alert">The review ended early. Notes may be incomplete.</p>
+        <p v-else-if="review.incomplete">Research is still running. Completed windows appear below.</p>
+        <div class="notes" v-html="renderedNotes"></div>
       </section>
 
       <section v-if="result" class="result" aria-live="polite">
@@ -169,6 +229,11 @@ function downloadMarkdown() {
 
 <style scoped>
 .review-action { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }
-.notes { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.notes { overflow-wrap: anywhere; line-height: 1.65; }
 .notes a { color: inherit; text-decoration: underline; }
+.notes :deep(h2) { margin-top: 1.5rem; font-size: 24px; }
+.notes :deep(h3) { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid #ccc; font-size: 20px; }
+.notes :deep(li) { margin: .5rem 0; }
+.notes :deep(blockquote) { border-left: 3px solid #135f63; margin-left: 0; padding-left: 1rem; }
+.progress { padding: 1rem; background: #e5eee7; border-radius: 6px; }
 </style>

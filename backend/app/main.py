@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .review import review_thread
+from .review_jobs import start, get
 from .auth import require_basic_auth
 from .recap_service import RecapError, build_recap
 
@@ -38,7 +38,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -64,9 +64,14 @@ def recap(payload: RecapRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/review")
+@app.post("/api/review", status_code=202)
 def review(payload: RecapRequest):
-    return review_thread(payload.url.strip())
+    return start(payload.url.strip())
+
+
+@app.get("/api/review/{job_id}")
+def review_status(job_id: str):
+    return get(job_id)
 
 
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
@@ -76,7 +81,9 @@ if FRONTEND_DIST.exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
-        target = FRONTEND_DIST / path
+        target = (FRONTEND_DIST / path).resolve()
+        if not target.is_relative_to(FRONTEND_DIST.resolve()):
+            raise HTTPException(404, "Not found")
         if path and target.is_file():
             return FileResponse(target)
         return FileResponse(FRONTEND_DIST / "index.html")

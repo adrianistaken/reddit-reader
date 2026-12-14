@@ -179,7 +179,12 @@ def validate_url(url):
 
 def is_reddit_thread_url(url):
     """Return True if *url* looks like a Reddit thread link."""
-    return bool(URL_PATTERN.match(url or "") or SHORT_URL_PATTERN.match(url or ""))
+    parsed = urlparse(url or "")
+    return (parsed.scheme in ("http", "https")
+            and parsed.hostname in ("reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "redd.it")
+            and not parsed.username and not parsed.password
+            and bool(re.fullmatch(r"/[a-zA-Z0-9]+/?", parsed.path) if parsed.hostname == "redd.it"
+                     else re.match(r"/r/[\w]+/comments/[a-zA-Z0-9]+(?:/|$)", parsed.path)))
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +208,7 @@ def init_reddit_client():
             "Create a Reddit 'script' app at https://www.reddit.com/prefs/apps",
             file=sys.stderr,
         )
-        sys.exit(1)
+        raise ValueError("Reddit API credentials are missing.")
 
     return praw.Reddit(
         client_id=client_id,
